@@ -1,8 +1,8 @@
+import { appIcon, drawApp, drawApps, patchText } from './apps.js';
 import { appearance, changeAppearance, colorOf, readWallpaperColors } from './appearance.js';
 import { icon } from './icons.js';
 import { logView } from './log.js';
 import {
-  changeApp,
   changeSetting,
   checkUpdate,
   forgetLogs,
@@ -11,11 +11,12 @@ import {
   load,
   parse,
   preload,
-  readStatus,
   run,
 } from './module.js';
+import { copy, drawPage, loading } from './page.js';
 import { PALETTES } from './palettes.js';
-import { confirm, fade, goBack, openTab, push, quiet, start } from './router.js';
+import { confirm, fade, openTab, push, quiet, start } from './router.js';
+import { attempt, forgetListeners, notify, onStatus, refreshStatus, setStatus, status } from './status.js';
 import {
   actionItem,
   chip,
@@ -49,40 +50,11 @@ const SCREENS = {
   report: drawReport,
 };
 
-let status;
 let logOptions = { old: false, problemsOnly: false };
-let statusListeners = [];
 let update = { busy: false, text: '' };
 
-/** Runs an action and shows its error, if any. */
-async function attempt(action) {
-  try {
-    await action();
-  } catch (error) {
-    snackbar(error.message);
-  }
-}
-
-/** Runs now and again whenever the status changes, until another screen opens. */
-function onStatus(listener) {
-  statusListeners.push(listener);
-  listener();
-}
-
-const refreshStatus = async () => setStatus(await readStatus());
-
-function setStatus(value) {
-  status = value;
-  statusListeners.forEach((listener) => listener());
-  drawReboot();
-}
-
-function drawReboot() {
-  $('reboot').hidden = !status.updated;
-}
-
 function draw(route) {
-  statusListeners = [];
+  forgetListeners();
   const isTab = TABS.some(({ screen }) => screen === route.screen);
 
   document.body.classList.toggle('with-nav', isTab);
@@ -94,28 +66,6 @@ function draw(route) {
   SCREENS[route.screen](route);
 }
 
-function drawPage({ title, actions = [] }, ...content) {
-  const isTab = document.body.classList.contains('with-nav');
-  const headline = el('h1', {}, title);
-
-  $('app-bar').replaceChildren(
-    ...(isTab ? [] : [iconButton('arrow_back', 'Back', goBack)]),
-    el('span', { className: 'app-bar-title', 'aria-hidden': true }, title),
-    ...actions,
-  );
-  $('page').replaceChildren(el('div', {}, el('div', { className: 'headline' }, headline), ...content));
-
-  headlineObserver.disconnect();
-  headlineObserver.observe(headline);
-}
-
-const headlineObserver = new IntersectionObserver(
-  ([entry]) => $('app-bar').classList.toggle('scrolled', !entry.isIntersecting),
-  { rootMargin: '-80px 0px 0px' },
-);
-
-const loading = () => el('div', { className: 'loading', role: 'progressbar', 'aria-label': 'Loading' });
-
 function askReboot() {
   confirm({
     name: 'restart_alt',
@@ -124,157 +74,6 @@ function askReboot() {
     action: 'Reboot',
     onconfirm: () => attempt(() => run('reboot')),
   });
-}
-
-const PATCHES = {
-  nomount: 'Patched, without a mount',
-  mount: 'Patched, with a mount that other apps can see',
-  none: 'Not patched now',
-};
-
-const findApp = (id) => status.apps.find((app) => app.id === id);
-const patchText = ({ patch, problem }) => (problem ? `Not patched: ${problem}` : PATCHES[patch]);
-
-function listText(app) {
-  if (app.hidden) return 'Not in the module list';
-  if (app.blocked) return 'In the list, because the module is off in the manager';
-  return 'In the module list';
-}
-
-const changeHide = async (value) => setStatus(await changeSetting('hide', value));
-const changeWatch = async (value) => setStatus(await changeSetting('watch', value));
-
-function drawApps() {
-  const list = el('div');
-  drawPage({ title: 'Apps', actions: [iconButton('open_in_new', 'Open Morphe', openMorphe)] }, hideSwitch(), list);
-
-  let shown;
-  onStatus(() => {
-    const ids = status.apps.map(({ id }) => id).join();
-    if (ids === shown) return;
-    shown = ids;
-
-    list.replaceChildren(
-      ...(status.apps.length > 0
-        ? [subheader('Patched apps'), group(...status.apps.map(appItem))]
-        : [el('p', { className: 'empty' }, 'Morphe adds a module for each app that you patch with root mount.')]),
-    );
-  });
-}
-
-const openMorphe = () => attempt(() => run('open-morphe'));
-
-function hideSwitch() {
-  const title = el('span', { className: 'hero-title' });
-  const node = switchButton(
-    'hero',
-    status.hide,
-    changeHide,
-    icon('visibility_off'),
-    el(
-      'span',
-      { className: 'item-text' },
-      title,
-      el('span', { className: 'hero-detail' }, 'The apps stay patched in both cases'),
-    ),
-  );
-
-  onStatus(() => {
-    title.textContent = status.hide ? 'Hiding modules' : 'Not hiding modules';
-    node.setAttribute('aria-checked', status.hide);
-  });
-  return node;
-}
-
-function appItem({ id, name }) {
-  const detail = el('span', { className: 'item-detail' });
-  const open = el(
-    'button',
-    { className: 'item-main', onclick: () => push({ screen: 'app', id }) },
-    el('span', { className: 'item-text' }, el('span', { className: 'item-title' }, name), detail),
-  );
-  const toggle = switchButton('item-switch', findApp(id).hide, async (value) => setStatus(await changeApp(id, value)));
-  toggle.setAttribute('aria-label', `Hide ${name}`);
-
-  onStatus(() => {
-    const app = findApp(id);
-    if (!app) return;
-
-    detail.textContent = app.problem ? patchText(app) : listText(app);
-    detail.classList.toggle('error', Boolean(app.problem));
-  });
-
-  return el('div', { className: 'split-item' }, open, toggle);
-}
-
-function drawApp({ id }) {
-  const app = findApp(id);
-  if (!app) {
-    drawPage({ title: 'App' }, el('p', { className: 'empty' }, 'Morphe removed this module.'));
-    return;
-  }
-
-  const installed = el('span', { className: 'item-detail' }, '…');
-  const patch = el('span', { className: 'item-detail' });
-  const log = el('div', {}, loading());
-
-  const state = el('span', { className: 'hero-title' });
-  const mainSwitch = switchButton(
-    'hero',
-    app.hide,
-    async (value) => setStatus(await changeApp(id, value)),
-    icon('visibility_off'),
-    el(
-      'span',
-      { className: 'item-text' },
-      state,
-      el('span', { className: 'hero-detail' }, 'Hide the module of this app'),
-    ),
-  );
-
-  onStatus(() => {
-    const now = findApp(id);
-    if (!now) return;
-
-    state.textContent = listText(now);
-    patch.textContent = patchText(now);
-    patch.classList.toggle('error', Boolean(now.problem));
-  });
-
-  const fact = (title, detail) =>
-    el(
-      'div',
-      { className: 'item' },
-      el('span', { className: 'item-text' }, el('span', { className: 'item-title' }, title), detail),
-    );
-
-  drawPage(
-    { title: app.name, actions: [iconButton('open_in_new', 'Open Morphe', openMorphe)] },
-    mainSwitch,
-    subheader('App'),
-    group(
-      fact('Patch', patch),
-      item(null, 'Patched version', app.version),
-      fact('Installed version', installed),
-      item(null, 'Package', id),
-    ),
-    subheader('Morphe log of this boot'),
-    log,
-  );
-
-  attempt(async () => {
-    await load(['app', id], (text) => (installed.textContent = parse(text).get('installed') || 'Not installed'));
-    await load(['app-log', id], (text) => log.replaceChildren(logView(text)));
-  });
-}
-
-async function copy(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    snackbar('Copied');
-  } catch {
-    snackbar('Could not copy');
-  }
 }
 
 const saveReport = () => attempt(async () => snackbar(`Saved to ${await run('export')}`));
@@ -381,15 +180,19 @@ function problems() {
 
   onStatus(() => {
     const broken = status.apps.filter(({ problem }) => problem);
-    box.replaceChildren(
-      ...(broken.length > 0
-        ? [subheader('Warnings'), group(...broken.map((app) => warning(`${app.name}. ${patchText(app)}`)))]
-        : []),
-    );
+    box.replaceChildren(...(broken.length > 0 ? [subheader('Warnings'), group(...broken.map(problemItem))] : []));
   });
 
   return box;
 }
+
+const problemItem = (app) =>
+  el(
+    'button',
+    { className: 'item problem', onclick: () => push({ screen: 'app', id: app.id }) },
+    appIcon(app),
+    itemText(app.name, patchText(app)),
+  );
 
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -415,6 +218,12 @@ function facts(device) {
     ),
   );
 }
+
+const ORDERS = [
+  ['name', 'Name'],
+  ['date', 'Newest'],
+  ['size', 'Size'],
+];
 
 const THEMES = [
   ['system', 'System'],
@@ -465,11 +274,32 @@ function drawSettings() {
       ),
     );
 
+  const order = el('div', { className: 'segments-item' });
+  const drawOrder = () =>
+    order.replaceChildren(
+      segments('Order of the apps', ORDERS, appearance.sort, (sort) => {
+        changeAppearance({ sort });
+        drawOrder();
+      }),
+    );
+
+  drawOrder();
   drawLook();
   drawPage(
     { title: 'Settings' },
     subheader('Appearance'),
     look,
+
+    subheader('App list'),
+    group(
+      order,
+      switchButton(
+        'item',
+        appearance.packages,
+        (packages) => changeAppearance({ packages }),
+        itemText('Package names', 'Below the name of each app'),
+      ),
+    ),
 
     subheader('Module'),
     group(
@@ -488,6 +318,8 @@ function drawSettings() {
   );
 }
 
+const changeWatch = async (value) => setStatus(await changeSetting('watch', value));
+
 function watchSwitch() {
   const node = switchButton(
     'item',
@@ -504,7 +336,7 @@ function watchSwitch() {
 /** The update continues if another screen opens, so its text is not kept in the item. */
 function setUpdate(busy, text = '') {
   update = { busy, text };
-  statusListeners.forEach((listener) => listener());
+  notify();
 }
 
 async function duringUpdate(text, action) {

@@ -18,7 +18,7 @@ apply_watcher() {
   stop_watcher
   is_on hide && is_on watch || return 0
 
-  setsid sh "$MODDIR/watch.sh" > /dev/null 2>&1 < /dev/null &
+  ASH_STANDALONE=1 setsid $BUSYBOX_SH "$MODDIR/watch.sh" > /dev/null 2>&1 < /dev/null &
 
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -n "$(watcher_pid)" ] && break

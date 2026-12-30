@@ -1,4 +1,4 @@
-// Theme and colors. The default is Material You: the wallpaper colors that Android made.
+// Theme, colors and order of the app list. The default is Material You: the wallpaper colors that Android made.
 
 import { run } from './module.js';
 import { PALETTES, ROLES } from './palettes.js';
@@ -7,7 +7,15 @@ const STORAGE_KEY = 'morphe_hider.appearance';
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const root = document.documentElement;
 
-export const appearance = { theme: 'system', color: 'wallpaper', black: false, wallpaper: null, ...load() };
+export const appearance = {
+  theme: 'system',
+  color: 'wallpaper',
+  black: false,
+  wallpaper: null,
+  sort: 'name',
+  packages: false,
+  ...load(),
+};
 
 function load() {
   try {

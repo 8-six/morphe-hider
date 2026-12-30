@@ -104,14 +104,45 @@ check "action: hides them again" 'grep -q "hidden: 2" $ROOT/action && [ ! -e $YO
 echo "/data/app/a/base.apk -> /data/adb/modules/com.google.android.youtube-morphe/com.google.android.youtube.apk" > "$ROOT/rules"
 echo "9 1 254:8 /adb/modules/com.reddit.frontpage-morphe/com.reddit.frontpage.apk /data/app/b/base.apk rw" > "$ROOT/proc/1/mountinfo"
 echo "Not mounting: the app was not found" > "$MODULES/com.new.app-morphe/log.txt"
-mkdir -p "$MODULES/nomount/bin"
-printf '#!/bin/sh\n[ "$1" = version ] && echo "23 (900)" || cat %s\n' "$ROOT/rules" > "$MODULES/nomount/bin/nm"
-chmod 755 "$MODULES/nomount/bin/nm"
-echo id=nomount > "$MODULES/nomount/module.prop"
+fake_nomount
+head -c 3000 /dev/zero > "$YOUTUBE/com.google.android.youtube.apk"
+head -c 1000 /dev/zero > "$YOUTUBE/com.google.android.youtube-stock.apk"
 cli status > "$ROOT/status"
 check "status: finds a patch from NoMount" 'grep -qx patch.com.google.android.youtube=nomount $ROOT/status'
 check "status: finds a patch from a mount" 'grep -qx patch.com.reddit.frontpage=mount $ROOT/status'
 check "status: tells why an app is not patched" 'grep -qx "problem.com.new.app=the app was not found" $ROOT/status'
+check "status: has the time and size of the patch" 'grep -qE "^apk.com.google.android.youtube=[0-9]{10} 3000$" $ROOT/status'
+check "app: tells the size of the original" 'cli app com.google.android.youtube | grep -qx original=1000'
+check "app: tells the installed version" 'cli app com.google.android.youtube | grep -qx installed=2.13.0'
+
+fake_morphe_script com.google.android.youtube
+fake_morphe_script com.reddit.frontpage
+fake_morphe_script com.new.app
+check "use: opens, stops and shows an app" '
+  cli use open com.google.android.youtube && cli use stop com.google.android.youtube && cli use info com.google.android.youtube &&
+  grep -q "am start --user current -n app" $CALLS && grep -q "am force-stop com.google.android.youtube" $CALLS &&
+  grep -q "APPLICATION_DETAILS_SETTINGS -d package:com.google.android.youtube" $CALLS'
+check "use: clears only the cache" 'cli use clear-cache com.reddit.frontpage && grep -qx "pm clear --cache-only com.reddit.frontpage" $CALLS'
+check "use: refuses other packages and actions" '! cli use stop com.android.settings 2> /dev/null && ! cli use erase com.reddit.frontpage 2> /dev/null'
+check "use: removes the rule of NoMount" 'cli use unpatch com.google.android.youtube | grep -qx patch.com.google.android.youtube=none && [ ! -s $ROOT/rules ]'
+check "use: stops the script of Morphe first" 'grep -q "morphe .*youtube-morphe/service.sh stop" $CALLS'
+check "use: patches again" 'cli use patch com.google.android.youtube | grep -qx patch.com.google.android.youtube=nomount'
+check "use: removes a mount" 'cli use unpatch com.reddit.frontpage | grep -qx patch.com.reddit.frontpage=none && [ ! -s $ROOT/proc/1/mountinfo ]'
+cat > "$REDDIT/service.sh" << EOF
+echo "9 1 254:8 /adb/modules/com.reddit.frontpage-morphe/com.reddit.frontpage.apk /data/app/b/base.apk rw" > $ROOT/proc/1/mountinfo
+echo "Watching for framework restarts" >> $REDDIT/log.txt
+sleep 5
+EOF
+start=$SECONDS
+check "use: patches again with a mount" 'cli use patch com.reddit.frontpage | cat > $ROOT/status; grep -qx patch.com.reddit.frontpage=mount $ROOT/status'
+check "use: does not wait for the script of Morphe" '[ $((SECONDS - start)) -lt 4 ]'
+check "use: tells why it cannot patch" 'cli use patch com.new.app 2>&1 | grep -q "not patched: the patched APK is missing"'
+check "use: does not patch a disabled app" '! cli use patch com.off.app 2> /dev/null'
+
+check "cli: changes to the busybox of KernelSU" '
+  mkdir -p $ROOT/data/adb/ksu/bin && printf "#!/bin/sh\necho used \$1\n" > $ROOT/data/adb/ksu/bin/busybox &&
+  chmod 755 $ROOT/data/adb/ksu/bin/busybox && cli status | grep -qx "used sh"; unlink $ROOT/data/adb/ksu/bin/busybox'
+
 check "device: reads the NoMount driver" 'cli device | grep -qx "morphe.nomount=active, driver 23"'
 check "report: has the log" 'cli report | grep -q "===== hider.log"'
 

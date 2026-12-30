@@ -26,6 +26,9 @@ fake_android_create() {
   fake_command getprop "cat \"$ROOT/props/\$1\" 2> /dev/null || echo"
   fake_command dumpsys "echo '    versionName=2.13.0'"
   fake_command am "echo \"am \$*\" >> $CALLS"
+  fake_command pm "echo \"pm \$*\" >> $CALLS"
+  fake_command nsenter "while [ \"\$1\" != -- ]; do shift; done; shift; exec \"\$@\""
+  fake_command umount "grep -vF \" \$2 \" $ROOT/proc/1/mountinfo > $ROOT/mounts.new; cat $ROOT/mounts.new > $ROOT/proc/1/mountinfo"
   fake_command cmd "echo app.morphe.manager/.Main"
   fake_command pkill ":"
   printf '#!/bin/sh\necho "svc $*" >> %s\n' "$CALLS" > "$ROOT/system/bin/svc"
@@ -69,6 +72,41 @@ case \"\$1\" in
 esac"
 }
 
+# Like the nm of NoMount: a rule can only be deleted with the scope that it was added with.
+fake_nomount() {
+  mkdir -p "$MODULES/nomount/bin"
+  echo id=nomount > "$MODULES/nomount/module.prop"
+  cat > "$MODULES/nomount/bin/nm" << EOF
+#!/bin/sh
+PATH=$ROOT/bin
+case "\$*" in
+  version) echo 23 ;;
+  "rule list") cat $ROOT/rules ;;
+  "rule del --uid-range all --uid-excluded 1000-1000 "*)
+    grep -vF "\$7 -> " $ROOT/rules > $ROOT/rules.new
+    cat $ROOT/rules.new > $ROOT/rules
+    ;;
+esac
+EOF
+  chmod 755 "$MODULES/nomount/bin/nm"
+}
+
+# Adds a boot script like the one from Morphe. It fails without the patched APK.
+fake_morphe_script() {
+  local dir=$MODULES/$1-morphe
+  cat > "$dir/service.sh" << EOF
+# watch_framework_restarts
+echo "morphe \$0 \$1" >> $CALLS
+[ "\$1" = stop ] && exit
+if [ -e $dir/$1.apk ]; then
+  echo "/data/app/$1/base.apk -> /data/adb/modules/$1-morphe/$1.apk [UID: 0-4294967295 excl 1000]" >> $ROOT/rules
+  echo "Redirected with NoMount" >> $dir/log.txt
+else
+  echo "Not mounting: the patched APK is missing" >> $dir/log.txt
+fi
+EOF
+}
+
 # Adds a module like the ones from Morphe: package, name, version and author.
 add_app() {
   local dir=$MODULES/$1-morphe
@@ -80,14 +118,16 @@ run_sh() {
   env -i PATH="$ROOT/bin" SETTLE_DELAY=0 busybox sh "$@"
 }
 
-# Same steps as ksud
+# Same steps as ksud. busybox prefers its own nsenter, so the scripts get the path of the fake one.
 install_module() {
   local update=$ROOT/data/adb/modules_update/morphe_hider
 
   mkdir -p "$update"
   unzip -q "$1" -d "$update"
   find "$update" -name '*.sh' -exec \
-    sed -i -E "s#(^|[ \"'=<(:-])/(data/adb|system|sdcard|proc/1)/#\1$ROOT/\2/#g" {} +
+    sed -i -E -e "s#(^|[ \"'=<(:-])/(data/adb|system|sdcard|proc/1)/#\1$ROOT/\2/#g" \
+    -e "s#/proc/[\$]pid/mountinfo#$ROOT/proc/1/mountinfo#" \
+    -e "s#nsenter -t#$ROOT/bin/nsenter -t#" {} +
 
   run_sh -c "
     MODPATH=$update

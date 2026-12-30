@@ -2,6 +2,12 @@
 MODDIR=${0%/*}
 SOURCE=hider
 . "$MODDIR/lib/common.sh"
+
+# The manager uses the shell of Android, which has different commands.
+if [ -z "$ASH_STANDALONE" ] && [ -x "$BUSYBOX" ]; then
+  ASH_STANDALONE=1 exec "$BUSYBOX" sh "$0" "$@"
+fi
+
 . "$MODDIR/lib/modules.sh"
 . "$MODDIR/lib/watcher.sh"
 . "$MODDIR/lib/patches.sh"
@@ -44,6 +50,8 @@ print_status() {
     echo "hide.$app=$([ -e "$SHOW_DIR/$app" ] && echo 0 || echo 1)"
     echo "hidden.$app=$(flag is_hidden "$app")"
     echo "blocked.$app=$(flag is_blocked "$app")"
+    # Time of the patch, and size of the patched APK
+    echo "apk.$app=$(stat -c '%Y %s' "$(module_dir "$app")/$app.apk" 2> /dev/null)"
 
     patch=$(patch_state "$app")
     echo "patch.$app=$patch"
@@ -77,8 +85,47 @@ set_app() {
 
 print_app() {
   require_app "$1"
-  . "$MODDIR/lib/device.sh"
-  echo "installed=$(package_version "$1")"
+  dir=$(module_dir "$1")
+  dump=$(dumpsys package "$1" 2> /dev/null)
+
+  echo "installed=$(echo "$dump" | sed -n 's/^ *versionName=//p' | head -n 1)"
+  echo "updated=$(echo "$dump" | sed -n 's/^ *lastUpdateTime=//p' | head -n 1)"
+  echo "running=$(pidof "$1" > /dev/null && echo 1 || echo 0)"
+  echo "original=$(stat -c %s "$dir/$1"-stock*.apk 2> /dev/null | awk '{ sum += $1 } END { print sum + 0 }')"
+  echo "nomount_only=$([ "$(cat "$dir/nomount-only" 2> /dev/null)" = 1 ] && echo 1 || echo 0)"
+}
+
+start_app() {
+  activity=$(cmd package resolve-activity --brief --user current -a android.intent.action.MAIN \
+    -c android.intent.category.LAUNCHER "$1" 2> /dev/null | tail -n 1)
+
+  case "$activity" in
+    */*) am start --user current -n "$activity" > /dev/null ;;
+    *) die "$2" ;;
+  esac
+}
+
+use_app() {
+  require_app "$2"
+
+  case "$1" in
+    open) start_app "$2" "this app has no screen to open" ;;
+    stop) am force-stop "$2" ;;
+    info) am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$2" > /dev/null ;;
+    clear-cache) pm clear --cache-only "$2" > /dev/null || die "could not clear the cache" ;;
+    patch)
+      is_blocked "$2" && die "the module is off in the manager"
+      patch_app "$2" || die "not patched: $(patch_problem "$2")"
+      log_i "$2: patched again"
+      print_status
+      ;;
+    unpatch)
+      unpatch_app "$2" || die "the app is still patched"
+      log_i "$2: original app until the next boot"
+      print_status
+      ;;
+    *) die "unknown action: $1" ;;
+  esac
 }
 
 print_app_log() {
@@ -215,16 +262,6 @@ open_page() {
   am start -a android.intent.action.VIEW -d "$url" > /dev/null
 }
 
-open_morphe() {
-  activity=$(cmd package resolve-activity --brief -a android.intent.action.MAIN \
-    -c android.intent.category.LAUNCHER app.morphe.manager 2> /dev/null | tail -n 1)
-
-  case "$activity" in
-    app.morphe.manager/*) am start -n "$activity" > /dev/null ;;
-    *) die "Morphe is not installed" ;;
-  esac
-}
-
 case "$1" in
   status) print_status ;;
   device) print_device ;;
@@ -232,6 +269,7 @@ case "$1" in
   set-app) set_app "$2" "$3" ;;
   app) print_app "$2" ;;
   app-log) print_app_log "$2" ;;
+  use) use_app "$2" "$3" ;;
   log) print_log "$2" ;;
   colors) print_colors ;;
   report) print_report ;;
@@ -241,7 +279,7 @@ case "$1" in
   check-update) check_update ;;
   update) install_update ;;
   open) open_page "$2" ;;
-  open-morphe) open_morphe ;;
+  open-morphe) start_app app.morphe.manager "Morphe is not installed" ;;
   reboot) /system/bin/svc power reboot ;; # busybox has an unrelated svc
   *) die "unknown command: $1" ;;
 esac

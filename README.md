@@ -16,6 +16,8 @@ The mechanism was tested on this phone with a test module, not yet with an app f
 | Hide again after a patch | Morphe shows the module again when it patches an app. This option hides it after about 1 second |
 | Keep one app in the list | Each app has its own switch |
 | Patch status | Tells if Android opens the patched app, and the reason if it does not |
+| App list | Shows the icon, version, size and age of each patch, with a search, filters and an order |
+| Actions | Opens or stops an app, clears its cache, patches it again, or uses the original app until the next boot |
 
 The module changes only modules with the author `Morphe` and a folder name that ends in `-morphe`. It does not hide root or the patched apps from other apps. To patch without a mount that apps can find, use the `NoMount only` option of Morphe.
 
@@ -54,6 +56,8 @@ su -c 'sh /data/adb/modules/morphe_hider/cli.sh set-app com.google.android.youtu
 | `set hide <0\|1>` | Shows or hides the modules |
 | `set watch <0\|1>` | Hides a module again after a patch |
 | `set-app <package> <0\|1>` | Shows or hides the module of one app |
+| `use patch <package>` | Runs the boot script of Morphe again |
+| `use unpatch <package>` | Uses the original app until the next boot |
 
 The options, the state and the logs are in `/data/adb/morphe_hider`. An update keeps them.
 

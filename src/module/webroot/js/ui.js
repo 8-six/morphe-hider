@@ -115,7 +115,7 @@ export function hideSnackbar() {
   document.getElementById('snackbar').hidden = true;
 }
 
-const RIPPLE_TARGETS = '.item, .item-main, button.hero, .chip, .fab, .icon-button, .text-button, .segment';
+const RIPPLE_TARGETS = '.item, .item-main, .quick, button.hero, .chip, .fab, .icon-button, .text-button, .segment';
 
 document.addEventListener('pointerdown', (event) => {
   const target = event.target.closest(RIPPLE_TARGETS);

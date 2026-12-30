@@ -46,22 +46,40 @@ fake_command cmd "case \"\$*\" in
   *) echo app.morphe.manager/.Main ;;
 esac"
 
-add_app com.google.android.youtube YouTube 20.51.39
-add_app com.reddit.frontpage Reddit 2026.50.0
-add_app com.spotify.music Spotify 9.0.8
+# Package, name, version, size in MB and age in days
+example_app() {
+  local dir=$MODULES/$1-morphe
+  add_app "$1" "$2" "$3"
+  truncate -s "$4M" "$dir/$1.apk"
+  truncate -s "$(($4 - 6))M" "$dir/$1-stock.apk"
+  touch -d "$5 days ago" "$dir/$1.apk"
+  fake_morphe_script "$1"
+  echo 1 > "$dir/nomount-only"
+}
 
-echo "Redirected with NoMount" > "$MODULES/com.google.android.youtube-morphe/log.txt"
+fake_nomount
+example_app com.google.android.youtube YouTube 20.51.39 142 2
+example_app com.google.android.apps.youtube.music "YouTube Music" 8.50.51 71 9
+example_app com.reddit.frontpage Reddit 2026.50.0 98 0
+example_app com.spotify.music Spotify 9.0.8 87 40
+example_app com.twitter.android X 11.60.0 120 16
+
 echo "Not mounting: v9.1.2 is installed but the patch is for v9.0.8. Open Morphe to restore it" \
   > "$MODULES/com.spotify.music-morphe/log.txt"
 
-for app in com.google.android.youtube com.reddit.frontpage; do
-  echo "/data/app/$app/base.apk -> /data/adb/modules/$app-morphe/$app.apk"
-done > "$ROOT/rules"
+for app in com.google.android.youtube com.google.android.apps.youtube.music com.reddit.frontpage; do
+  sh "$MODULES/$app-morphe/service.sh"
+done
+echo "9 1 254:8 /adb/modules/com.twitter.android-morphe/com.twitter.android.apk /data/app/x/base.apk rw" \
+  > "$ROOT/proc/1/mountinfo"
 
-mkdir -p "$MODULES/nomount/bin"
-echo id=nomount > "$MODULES/nomount/module.prop"
-printf '#!/bin/sh\n[ "$1" = version ] && echo 23 || cat %s\n' "$ROOT/rules" > "$MODULES/nomount/bin/nm"
-chmod 755 "$MODULES/nomount/bin/nm"
+fake_command dumpsys "case \"\$2\" in
+  app.morphe.manager) version=2.13.0 ;;
+  com.spotify.music) version=9.1.2 ;;
+  *) version=\$(sed -n 's/^version=//p' $MODULES/\$2-morphe/module.prop*) ;;
+esac
+echo \"    versionName=\$version\"
+echo '    lastUpdateTime=2026-12-28 22:39:11'"
 
 install_module "$1" > /dev/null
 mkdir -p "$DATA/logs"

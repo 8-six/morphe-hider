@@ -34,6 +34,10 @@ Without `module.prop`, a module still runs but is not in the list. Morphe Hider 
 | Wait 1 second before a module is hidden | Morphe uses the file for a moment after it writes it |
 | Stop the watcher after 5 failures in sequence | A loop of failures would use the battery. The settings screen tells about it |
 | Read the patch status from the rules and mounts | Morphe cannot write its status in a hidden file |
+| Use the script of Morphe to patch again | It checks the version and selects NoMount or a mount. A copy of this logic would become old |
+| Delete a rule with the scope of Morphe | `nm rule del` answers without an error, but keeps the rule, if the scope is different |
+| Start `cli.sh` again with the busybox of KernelSU | The manager uses the shell of Android, and its `inotifyd` is different |
+| Get the icons from `ksu://icon/<package>` | The manager serves them. An app without an icon gets its first letter |
 
 Morphe closed the request for an option like this one as not planned: [issue 1734](https://github.com/MorpheApp/morphe-manager/issues/1734).
 
@@ -45,5 +49,6 @@ Morphe closed the request for an option like this one as not planned: [issue 173
 | Hide, show and Action button | Yes | Yes, with a test module |
 | Hide again after a new `module.prop` | Yes | Yes, with a test module |
 | Disable, safe mode and uninstall | Yes | No |
+| Patch again, and use the original app | Yes | Yes, with a test module |
 | Settings screen | Yes | No |
 | An app from Morphe | No | No |

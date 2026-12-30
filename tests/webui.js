@@ -43,6 +43,21 @@ async function openPage(browser, root, { colorScheme = 'dark', colors = '', widt
   const page = await context.newPage();
   page.on('pageerror', (error) => assert.fail(error));
 
+  // Chromium does not know the ksu: addresses of the manager. One app has no icon.
+  await page.addInitScript(() => {
+    const COLORS = { youtube: '#f03', music: '#c2185b', frontpage: '#ff4500', android: '#111' };
+    const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      ...source,
+      set(address) {
+        const color = address === 'ksu://icon/com.spotify.music' ? null : COLORS[address.split('.').pop()];
+        const image = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="${color}"/><path d="M19 15l15 9-15 9z" fill="#fff"/></svg>`;
+        source.set.call(this, color ? `data:image/svg+xml,${encodeURIComponent(image)}` : 'data:,');
+      },
+    });
+  });
+
   const webroot = path.join(root, 'data/adb/modules/morphe_hider/webroot');
   await page.route(`${ORIGIN}/**`, (route) => {
     const { pathname } = new URL(route.request().url());
@@ -143,34 +158,84 @@ async function main() {
       );
 
     await cssVariable('--primary', '#81d3dd');
-    await page.getByText('3 of 3 modules hidden').waitFor();
-    await page.getByText('2 of 3 active').waitFor();
+    await page.getByText('5 of 5 modules hidden').waitFor();
+    await page.getByText('4 of 5 active').waitFor();
     await page.getByText('Active, driver 23').waitFor();
-    await page.getByText('Spotify. Not patched: v9.1.2 is installed but the patch is for v9.0.8').waitFor();
+    await page.getByText('Not patched: v9.1.2 is installed but the patch is for v9.0.8').waitFor();
     await shoot(page, 'home');
+
+    const names = () => page.locator('.split-item .item-title').allInnerTexts();
 
     await tap('Apps');
     await title('Apps');
+    await page.getByText('20.51.39 · 142 MB · 2 days ago').waitFor();
+    assert.deepEqual(await names(), ['Reddit', 'Spotify', 'X', 'YouTube', 'YouTube Music']);
+    assert.equal(await page.locator('.app-icon.letter').count(), 1, 'an app without an icon has a letter');
     await shoot(page, 'apps');
 
+    await page.getByRole('searchbox').fill('MUSIC');
+    assert.deepEqual(await names(), ['Spotify', 'YouTube Music']);
+    await shoot(page, 'apps-search');
+    await page.getByRole('searchbox').fill('nothing');
+    await page.getByText('No apps').waitFor();
+    await page.getByRole('searchbox').fill('');
+    await tap('Not patched 1');
+    assert.deepEqual(await names(), ['Spotify']);
+    await tap(/^Spotify/);
+    await title('App');
+    await page.goBack();
+    await title('Apps');
+    assert.deepEqual(await names(), ['Spotify'], 'the filter is kept');
+    await tap('All 5');
+
     await toggle('Hide Reddit');
-    await page.getByText('In the module list', { exact: true }).waitFor();
+    await tap('In the module list 1');
+    assert.deepEqual(await names(), ['Reddit']);
     assert.equal(isHidden('com.reddit.frontpage'), false);
     assert.equal(isHidden('com.google.android.youtube'), true);
-    await shoot(page, 'app-shown');
+    await shoot(page, 'apps-filter');
+    await tap('All 5');
 
-    await tap(/^YouTube/);
-    await title('YouTube');
-    await page.getByText('Patched, without a mount').waitFor();
+    await tap(/^YouTube 20/);
+    await title('App');
+    await page.getByText('With NoMount. Other apps cannot see a mount').waitFor();
+    await page.getByText('278 MB: 142 MB patched, 136 MB original').waitFor();
     await page.getByText('Redirected with NoMount').waitFor();
     await shoot(page, 'app');
-    await tap('Open Morphe');
-    await page.waitForTimeout(400);
-    assert.match(read('calls'), /am start -n app\.morphe\.manager/);
-    await toggle(/module/);
+    await page.getByText('Morphe log').scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await shoot(page, 'app-details');
+
+    await tap('Copy the package name');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'com.google.android.youtube');
+    await tap('Stop');
+    await page.getByText('Stopped').waitFor();
+    assert.match(read('calls'), /am force-stop com\.google\.android\.youtube/);
+    await tap('Open');
+    await tap('App info');
+    await tap('Morphe');
+    await tap(/^Clear cache/);
+    await page.getByText('Cache cleared').waitFor();
+    assert.match(read('calls'), /APPLICATION_DETAILS_SETTINGS -d package:com\.google\.android\.youtube/);
+    assert.match(read('calls'), /am start --user current -n app\.morphe\.manager/);
+    assert.match(read('calls'), /pm clear --cache-only com\.google\.android\.youtube/);
+
+    await toggle(/^Hide in the module list/);
     assert.equal(isHidden('com.google.android.youtube'), false);
-    await toggle(/module/);
+    await toggle(/^Hide in the module list/);
     assert.equal(isHidden('com.google.android.youtube'), true);
+
+    await tap(/^Use the original app/);
+    await dialog.getByRole('heading', { name: 'Use the original app?' }).waitFor();
+    await shoot(page, 'original-app-dialog');
+    await dialog.getByRole('button', { name: 'Use' }).click();
+    await page.getByText('YouTube is the original app until the next boot').waitFor();
+    assert.doesNotMatch(read('rules'), /youtube-morphe/);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await shoot(page, 'app-original');
+    await tap(/^Patch again/);
+    await page.getByText('YouTube is patched').waitFor();
+    assert.match(read('rules'), /youtube-morphe/);
     await tap('Back');
     await title('Apps');
 
@@ -179,12 +244,30 @@ async function main() {
     assert.equal(isHidden('com.google.android.youtube'), false);
     await shoot(page, 'hide-off');
     await tap('Home');
-    await page.getByText('0 of 3 modules hidden').waitFor();
+    await page.getByText('0 of 5 modules hidden').waitFor();
+    await tap(/^Spotify/);
+    await title('App');
+    await page.getByText('9.1.2', { exact: true }).waitFor();
+    await shoot(page, 'app-problem');
+    await tap('Back');
     await shoot(page, 'home-off');
     await tap('Apps');
     await toggle(/^Not hiding modules/);
     assert.equal(isHidden('com.google.android.youtube'), true);
     assert.equal(isHidden('com.reddit.frontpage'), false, 'the choice for one app is kept');
+
+    await tap('Settings');
+    await page.getByRole('radio', { name: 'Newest' }).click();
+    await toggle(/^Package names/);
+    await page.getByText('App list').scrollIntoViewIfNeeded();
+    await tap('Apps');
+    await page.getByText('com.twitter.android').waitFor();
+    assert.deepEqual(await names(), ['Reddit', 'YouTube', 'YouTube Music', 'X', 'Spotify']);
+    await shoot(page, 'apps-newest-packages');
+    await tap('Settings');
+    await page.getByRole('radio', { name: 'Size' }).click();
+    await tap('Apps');
+    assert.deepEqual(await names(), ['YouTube', 'X', 'Reddit', 'Spotify', 'YouTube Music']);
 
     await tap('Log');
     await page.getByText('com.reddit.frontpage: back in the list').first().waitFor();
@@ -278,8 +361,8 @@ async function main() {
     await light.getByText('Needs attention').waitFor();
     await shoot(light, 'light-watcher-stopped-360px');
 
-    for (const id of ['com.google.android.youtube', 'com.reddit.frontpage', 'com.spotify.music']) {
-      const folder = path.join(root, `data/adb/modules/${id}-morphe`);
+    for (const id of fs.readdirSync(path.join(root, 'data/adb/modules')).filter((name) => name.endsWith('-morphe'))) {
+      const folder = path.join(root, `data/adb/modules/${id}`);
       fs.renameSync(folder, path.join(root, `removed-${id}`));
     }
     fs.writeFileSync(path.join(root, 'data/adb/morphe_hider/config/watch'), '0\n');

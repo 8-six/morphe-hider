@@ -76,20 +76,24 @@ function parseStatus(text) {
     watch: values.get('config.watch') === '1',
     watcher: values.get('watcher'),
 
-    apps: values
-      .all('app')
-      .map((id) => ({
-        id,
-        name: values.get(`name.${id}`) || id,
-        version: values.get(`version.${id}`),
-        hide: values.get(`hide.${id}`) === '1',
-        hidden: values.get(`hidden.${id}`) === '1',
-        blocked: values.get(`blocked.${id}`) === '1',
-        patch: values.get(`patch.${id}`),
-        problem: values.get(`problem.${id}`),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name)),
+    apps: values.all('app').map((id) => ({
+      id,
+      ...parseApk(values.get(`apk.${id}`)),
+      name: values.get(`name.${id}`) || id,
+      version: values.get(`version.${id}`),
+      hide: values.get(`hide.${id}`) === '1',
+      hidden: values.get(`hidden.${id}`) === '1',
+      blocked: values.get(`blocked.${id}`) === '1',
+      patch: values.get(`patch.${id}`),
+      problem: values.get(`problem.${id}`),
+    })),
   };
+}
+
+/** The time is in milliseconds. Both are 0 if the patched APK is missing. */
+function parseApk(text) {
+  const [seconds, size] = text.split(' ').map(Number);
+  return { patchedAt: (seconds || 0) * 1000, size: size || 0 };
 }
 
 export const readStatus = async () => parseStatus(await run('status'));
@@ -99,6 +103,9 @@ export const changeSetting = async (key, value) => parseStatus(await run('set', 
 
 /** Returns the new status. */
 export const changeApp = async (id, hide) => parseStatus(await run('set-app', id, hide ? '1' : '0'));
+
+/** Patches the app again, or uses the original one until the next boot. Returns the new status. */
+export const changePatch = async (id, patched) => parseStatus(await run('use', patched ? 'patch' : 'unpatch', id));
 
 /** Returns the version of the update, or '' without an update. */
 export const checkUpdate = async () => parse(await run('check-update')).get('update');

@@ -13,6 +13,10 @@ LOG_FILE=$LOG_DIR/hider.log
 # Scripts in this folder also run when KernelSU disables the module.
 RESTORE_SCRIPT=/data/adb/service.d/morphe_hider.sh
 
+# setsid and nsenter start the sh of Android if they do not get this path.
+BUSYBOX=/data/adb/ksu/bin/busybox
+[ -x "$BUSYBOX" ] && BUSYBOX_SH="$BUSYBOX sh" || BUSYBOX_SH="sh"
+
 OPTIONS="hide watch"
 MAX_LOG_LINES=200
 

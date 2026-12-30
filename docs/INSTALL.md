@@ -7,14 +7,14 @@
 
 ## Install
 
-1. Download `morphe-hider-v1.0.zip` from [Releases](https://github.com/8-six/morphe-hider/releases).
+1. Download `morphe-hider-v1.1.zip` from [Releases](https://github.com/8-six/morphe-hider/releases).
 2. Compare its SHA-256 with the `SHA256SUMS` file of the release.
 3. Install the zip in the KernelSU manager, or with the commands below.
 4. Reboot.
 
 ```bash
-adb push morphe-hider-v1.0.zip /data/local/tmp/
-adb shell "su -c '/data/adb/ksud module install /data/local/tmp/morphe-hider-v1.0.zip'"
+adb push morphe-hider-v1.1.zip /data/local/tmp/
+adb shell "su -c '/data/adb/ksud module install /data/local/tmp/morphe-hider-v1.1.zip'"
 ```
 
 ## Check
@@ -33,5 +33,5 @@ Tap `Settings > Check for updates` in the settings screen, and then reboot.
 |:---|:---|
 | A Morphe module is still in the list | Refresh the list. Then look for a problem in `Log` |
 | `Home` shows `Needs attention` | Turn `Hide again after a patch` off and on |
-| An app opens without the patch | Read the reason in `Apps`. Then open Morphe and mount the app again |
+| An app opens without the patch | Read the reason in `Apps`. Open the app there and tap `Patch again`. If this fails, use Morphe |
 | You need a report | Tap `Settings > Report`. It has package names, but no accounts or serial numbers |
