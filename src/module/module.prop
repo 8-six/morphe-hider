@@ -1,0 +1,7 @@
+id=morphe_hider
+name=Morphe Hider
+version=v1.0
+versionCode=100
+author=8-six
+description=Hides the modules that Morphe adds for each app from the module list.
+updateJson=https://github.com/8-six/morphe-hider/releases/latest/download/update.json
