@@ -8,11 +8,11 @@ nomount_status() {
   if [ ! -f "$MODULES/nomount/module.prop" ]; then
     echo "not installed"
   elif [ -e "$MODULES/nomount/disable" ]; then
-    echo "off"
+    echo "disabled"
   elif driver=$("$NM" version 2> /dev/null); then
     echo "active, driver ${driver%% *}"
   else
-    echo "no driver in the kernel"
+    echo "not supported by the kernel"
   fi
 }
 

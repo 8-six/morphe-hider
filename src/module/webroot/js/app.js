@@ -16,7 +16,18 @@ import {
 import { copy, drawPage, loading } from './page.js';
 import { PALETTES } from './palettes.js';
 import { confirm, fade, openTab, push, quiet, start } from './router.js';
-import { attempt, forgetListeners, notify, onStatus, refreshStatus, setStatus, status } from './status.js';
+import {
+  attempt,
+  compilerOf,
+  forgetListeners,
+  notify,
+  onStatus,
+  refreshCompiler,
+  refreshStatus,
+  setStatus,
+  status,
+} from './status.js';
+import { drawDiagnostics, drawStorage } from './tools.js';
 import {
   actionItem,
   chip,
@@ -48,7 +59,14 @@ const SCREENS = {
   log: drawLog,
   settings: drawSettings,
   report: drawReport,
+  diagnostics: drawDiagnostics,
+  storage: drawStorage,
 };
+
+const BOOTS = [
+  [false, 'Current boot'],
+  [true, 'Previous boot'],
+];
 
 let logOptions = { old: false, problemsOnly: false };
 let update = { busy: false, text: '' };
@@ -69,8 +87,8 @@ function draw(route) {
 function askReboot() {
   confirm({
     name: 'restart_alt',
-    title: 'Reboot now?',
-    text: 'Unsaved work in other apps will be lost.',
+    title: 'Reboot?',
+    text: 'Unsaved work will be lost.',
     action: 'Reboot',
     onconfirm: () => attempt(() => run('reboot')),
   });
@@ -79,6 +97,7 @@ function askReboot() {
 const saveReport = () => attempt(async () => snackbar(`Saved to ${await run('export')}`));
 
 function drawLog() {
+  const boots = el('div');
   const chips = el('div', { className: 'chips' });
   const content = el('div');
   let text = '';
@@ -98,11 +117,8 @@ function drawLog() {
   const drawChips = () => {
     const { old, problemsOnly } = logOptions;
 
-    chips.replaceChildren(
-      chip('This boot', !old, select({ old: false })),
-      chip('Previous boot', old, select({ old: true })),
-      chip('Problems', problemsOnly, select({ problemsOnly: !problemsOnly })),
-    );
+    boots.replaceChildren(segments('Boot', BOOTS, old, (value) => select({ old: value })()));
+    chips.replaceChildren(chip('Issues', problemsOnly, select({ problemsOnly: !problemsOnly })));
   };
 
   const drawLines = () =>
@@ -124,6 +140,7 @@ function drawLog() {
       title: 'Log',
       actions: [iconButton('content_copy', 'Copy', () => copy(text))],
     },
+    boots,
     chips,
     content,
   );
@@ -134,15 +151,30 @@ function drawLog() {
 
 function drawHome() {
   const content = el('div', {}, loading());
+  let device;
+  const drawFacts = () => device && content.replaceChildren(facts(device));
+
+  onStatus(drawFacts);
   drawPage(
     { title: 'Morphe Hider', actions: [iconButton('restart_alt', 'Reboot', askReboot)] },
     moduleState(),
     problems(),
+    subheader('Tools'),
+    group(
+      actionItem('stethoscope', 'Diagnostics', 'Find issues and conflicts', () => push({ screen: 'diagnostics' })),
+      actionItem('storage', 'Storage', 'Space that the patches use', () => push({ screen: 'storage' })),
+    ),
     content,
   );
   document.body.classList.add('small-title');
 
-  attempt(() => load(['device'], (text) => content.replaceChildren(facts(parse(text)))));
+  attempt(() =>
+    load(['device'], (text) => {
+      device = parse(text);
+      drawFacts();
+    }),
+  );
+  attempt(refreshCompiler);
 }
 
 function moduleState() {
@@ -153,14 +185,15 @@ function moduleState() {
     const stopped = watcher === 'stopped';
     const hidden = apps.filter((app) => app.hidden).length;
 
-    const title = stopped ? 'Needs attention' : hide ? 'Working' : 'Off';
+    const title = stopped ? 'Auto-hide stopped' : hide ? 'Active' : 'Inactive';
     const detail = stopped
-      ? 'New patches stay in the list until the next boot'
+      ? 'New modules stay visible until you reboot'
       : apps.length === 0
-        ? 'No modules from Morphe yet'
+        ? 'No patched apps'
         : `${hidden} of ${apps.length} modules hidden`;
 
     card.classList.toggle('broken', stopped);
+    card.classList.toggle('inactive', !stopped && !hide);
     card.replaceChildren(
       icon(stopped ? 'warning' : hide ? 'check_circle' : 'visibility'),
       el(
@@ -180,7 +213,7 @@ function problems() {
 
   onStatus(() => {
     const broken = status.apps.filter(({ problem }) => problem);
-    box.replaceChildren(...(broken.length > 0 ? [subheader('Warnings'), group(...broken.map(problemItem))] : []));
+    box.replaceChildren(...(broken.length > 0 ? [subheader('Issues'), group(...broken.map(problemItem))] : []));
   });
 
   return box;
@@ -197,15 +230,19 @@ const problemItem = (app) =>
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function facts(device) {
-  const patched = status.apps.filter(({ patch }) => patch !== 'none').length;
+  const { apps } = status;
+  const patched = apps.filter(({ patch }) => patch !== 'none').length;
+  const codes = apps.map(({ id }) => compilerOf(id));
+  const optimized = codes.filter(({ compiled }) => compiled).length;
 
   return el(
     'div',
     {},
     subheader('Morphe'),
     group(
-      item(null, 'Morphe', device.get('morphe.version') || 'Not installed'),
-      item(null, 'Patched apps', `${patched} of ${status.apps.length} active`),
+      item(null, 'Version', device.get('morphe.version') || 'Not installed'),
+      item(null, 'Patched', `${patched} of ${apps.length} apps`),
+      item(null, 'Optimized', codes.every(({ known }) => known) ? `${optimized} of ${apps.length} apps` : 'Checking'),
       item(null, 'NoMount', capitalize(device.get('morphe.nomount'))),
     ),
 
@@ -221,9 +258,11 @@ function facts(device) {
 
 const ORDERS = [
   ['name', 'Name'],
-  ['date', 'Newest'],
+  ['date', 'Date'],
   ['size', 'Size'],
 ];
+
+const segmentsTitle = (text) => el('span', { className: 'segments-title', 'aria-hidden': true }, text);
 
 const THEMES = [
   ['system', 'System'],
@@ -258,6 +297,7 @@ function drawSettings() {
       el(
         'div',
         { className: 'segments-item' },
+        segmentsTitle('Theme'),
         segments('Theme', THEMES, appearance.theme, (theme) => change({ theme })),
       ),
       el(
@@ -270,14 +310,15 @@ function drawSettings() {
         'item',
         appearance.black,
         (black) => changeAppearance({ black }),
-        itemText('Black background', 'In the dark theme'),
+        itemText('Pure black', 'Dark theme only'),
       ),
     );
 
   const order = el('div', { className: 'segments-item' });
   const drawOrder = () =>
     order.replaceChildren(
-      segments('Order of the apps', ORDERS, appearance.sort, (sort) => {
+      segmentsTitle('Sort by'),
+      segments('Sort by', ORDERS, appearance.sort, (sort) => {
         changeAppearance({ sort });
         drawOrder();
       }),
@@ -297,16 +338,18 @@ function drawSettings() {
         'item',
         appearance.packages,
         (packages) => changeAppearance({ packages }),
-        itemText('Package names', 'Below the name of each app'),
+        itemText('Show package names'),
       ),
     ),
 
-    subheader('Module'),
+    subheader('Automation'),
+    group(watchSwitch(), optimizeSwitch()),
+
+    subheader('Maintenance'),
     group(
-      watchSwitch(),
-      actionItem('description', 'Report', 'Copy or save it to ask for help', () => push({ screen: 'report' })),
+      actionItem('description', 'Report', 'Share it to get help', () => push({ screen: 'report' })),
       actionItem('delete_sweep', 'Clear logs', null, askClearLogs),
-      actionItem('settings_backup_restore', 'Reset options', 'Hide all modules again', askReset),
+      actionItem('settings_backup_restore', 'Reset settings', 'Appearance does not change', askReset),
     ),
 
     subheader('About'),
@@ -320,13 +363,28 @@ function drawSettings() {
 
 const changeWatch = async (value) => setStatus(await changeSetting('watch', value));
 
+const changeOptimize = async (value) => setStatus(await changeSetting('optimize', value));
+
+function optimizeSwitch() {
+  const node = switchButton(
+    'item',
+    status.optimize,
+    changeOptimize,
+    icon('rocket_launch'),
+    itemText('Auto-optimize', 'Compile unoptimized apps after a reboot'),
+  );
+
+  onStatus(() => node.setAttribute('aria-checked', status.optimize));
+  return node;
+}
+
 function watchSwitch() {
   const node = switchButton(
     'item',
     status.watch,
     changeWatch,
     icon('autorenew'),
-    itemText('Hide again after a patch', 'If off, a new patch shows the module until the next boot'),
+    itemText('Auto-hide', 'Hide new modules when Morphe patches an app'),
   );
 
   onStatus(() => node.setAttribute('aria-checked', status.watch));
@@ -354,12 +412,12 @@ function updateItem() {
   const detail = el('span', { className: 'item-detail' });
 
   const install = () =>
-    duringUpdate('Downloading and installing', async () => {
+    duringUpdate('Installing…', async () => {
       setStatus(await installUpdate());
     });
 
   const check = () =>
-    duringUpdate('Checking', async () => {
+    duringUpdate('Checking…', async () => {
       const version = await checkUpdate();
       if (!version) return 'Up to date';
 
@@ -414,7 +472,7 @@ function askClearLogs() {
   confirm({
     name: 'delete_sweep',
     title: 'Clear logs?',
-    text: 'Deletes the logs of this boot and the previous one.',
+    text: 'Deletes the logs of the current and previous boot.',
     action: 'Clear',
     onconfirm: () =>
       attempt(async () => {
@@ -428,14 +486,14 @@ function askClearLogs() {
 function askReset() {
   confirm({
     name: 'settings_backup_restore',
-    title: 'Reset options?',
-    text: 'Hides all modules from Morphe and turns on all options.',
+    title: 'Reset settings?',
+    text: 'Hides all modules, and sets the automation to its defaults.',
     action: 'Reset',
     onconfirm: () =>
       attempt(async () => {
         await run('restore-defaults');
         await refreshStatus();
-        snackbar('Options reset');
+        snackbar('Settings reset');
       }),
   });
 }

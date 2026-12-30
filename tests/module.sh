@@ -139,6 +139,123 @@ check "use: does not wait for the script of Morphe" '[ $((SECONDS - start)) -lt 
 check "use: tells why it cannot patch" 'cli use patch com.new.app 2>&1 | grep -q "not patched: the patched APK is missing"'
 check "use: does not patch a disabled app" '! cli use patch com.off.app 2> /dev/null'
 
+run_code() { echo "com.google.android.youtube $1 $2" > "$ROOT/code"; }
+code_is() { cli compiler | grep -qx "$1.com.google.android.youtube=$2"; }
+idle() { wait_for "code_is compiling 0"; }
+
+idle
+run_code speed-profile install
+mkdir -p "$ROOT/code.d/com.google.android.youtube"
+head -c 500 /dev/zero > "$ROOT/code.d/com.google.android.youtube/base.odex"
+head -c 70 /dev/zero > "$ROOT/code.d/com.google.android.youtube/base.vdex"
+check "compiler: reads the filter, reason and size" 'code_is compiled 1 && code_is reason install && code_is code 570'
+run_code run-from-apk-fallback install
+check "compiler: code of a different APK is not compiled code" 'code_is compiled 0'
+
+touch "$ROOT/slow"
+start=$SECONDS
+cli use optimize com.google.android.youtube | cat
+check "compiler: works in the background" '[ $((SECONDS - start)) -lt 3 ] && code_is compiling 1'
+unlink "$ROOT/slow"
+check "compiler: compiles all code" 'idle && code_is filter speed && grep -q "youtube: optimized in" $DATA/logs/hider.log'
+
+run_code run-from-apk-fallback install
+cli use unpatch com.google.android.youtube > /dev/null
+check "compiler: compiles the original app" 'wait_for "code_is filter speed" && idle && [ -e $DATA/state/compiler/com.google.android.youtube.later ]'
+cli use patch com.google.android.youtube > /dev/null
+idle
+
+boot_compile() { env -i PATH="$ROOT/bin" COMPILE_DELAY=0 busybox sh "$MODULE/compile.sh"; }
+set_prop sys.boot_completed 1
+run_code run-from-apk-fallback install
+boot_compile
+check "boot: compiles an app that used the original" 'code_is filter speed && [ ! -e $DATA/state/compiler/com.google.android.youtube.later ]'
+run_code verify install
+boot_compile
+check "boot: does not compile by default" 'code_is filter verify'
+cli set optimize 1 > /dev/null
+boot_compile
+check "boot: compiles apps without code if the option is on" 'code_is filter speed'
+grep -c "pm compile .*youtube" "$CALLS" > "$ROOT/count"
+boot_compile
+check "boot: skips apps that have code" '[ "$(grep -c "pm compile .*youtube" "$CALLS")" = "$(cat "$ROOT/count")" ]'
+
+mkdir -p "$ROOT/x"
+diagnosis() { cli diagnose | grep -qx "$1"; }
+youtube_has() { diagnosis "state.$1=$2" && diagnosis "apps.$1=com.google.android.youtube"; }
+version=$(sed -n 's/^version=//p' "$YOUTUBE"/module.prop*)
+fake_command dumpsys "case \"\$2\" in
+  com.google.android.youtube) cat $ROOT/version 2> /dev/null ;;
+  com.reddit.frontpage) echo '    versionName=2026.50.0' ;;
+  com.new.app) ;;
+  *) echo '    versionName=1.0' ;;
+esac"
+echo "    versionName=$version" > "$ROOT/version"
+for dir in "$YOUTUBE" "$REDDIT"; do
+  app=$(basename "$dir" | sed 's/-morphe$//')
+  echo apk > "$dir/$app.apk"
+  echo apk > "$dir/$app-stock.apk"
+  chmod 644 "$dir/$app.apk"
+  fake_morphe_script "$app"
+done
+run_code speed install
+: > "$ROOT/proc/1/mountinfo"
+sed -i "s#-> /data/adb#-> $ROOT/data/adb#" "$ROOT/rules"
+
+cli diagnose > "$ROOT/x/diagnosis"
+check "diagnose: finds no problem in good apps" '
+  for name in versions files nomount conflicts mounts rules scripts code watcher; do diagnosis "state.$name=ok" || echo "$name"; done | grep -c . | grep -qx 0'
+check "diagnose: finds a module without its app" 'diagnosis "apps.installed=com.new.app"'
+echo "    versionName=1.2.3" > "$ROOT/version"
+check "diagnose: finds a different version" 'youtube_has versions error'
+echo "    versionName=$version" > "$ROOT/version"
+chmod 600 "$YOUTUBE/com.google.android.youtube.apk"
+check "diagnose: finds an APK that apps cannot read" 'youtube_has files error'
+chmod 644 "$YOUTUBE/com.google.android.youtube.apk"
+mv "$YOUTUBE/com.google.android.youtube-stock.apk" "$ROOT/x/"
+check "diagnose: finds a missing original" 'youtube_has files error'
+mv "$ROOT/x/com.google.android.youtube-stock.apk" "$YOUTUBE/"
+
+echo 1 > "$YOUTUBE/nomount-only"
+touch "$MODULES/nomount/disable"
+check "diagnose: finds an app that needs NoMount" 'youtube_has nomount error'
+unlink "$MODULES/nomount/disable"
+
+mkdir -p "$MODULES/rv"
+printf 'id=rv\nname=YouTube RV\n' > "$MODULES/rv/module.prop"
+echo 'PKG_NAME=com.google.android.youtube' > "$MODULES/rv/config"
+check "diagnose: finds a different module for the app" 'youtube_has conflicts error && diagnosis "detail.conflicts=YouTube RV"'
+touch "$MODULES/rv/disable"
+check "diagnose: ignores a disabled module" 'diagnosis state.conflicts=ok'
+
+cat "$ROOT/rules" > "$ROOT/x/rules"
+: > "$ROOT/rules"
+echo "9 1 254:8 /adb/modules/com.google.android.youtube-morphe/com.google.android.youtube.apk /data/app/y/base.apk rw" > "$ROOT/proc/1/mountinfo"
+check "diagnose: cannot check the mount of a closed app" 'youtube_has mounts skipped'
+(exec -a com.google.android.youtube sleep 30) &
+app_pid=$!
+check "diagnose: finds an app without its mount" 'wait_for "youtube_has mounts error"'
+kill "$app_pid"
+: > "$ROOT/proc/1/mountinfo"
+
+echo "/data/app/old/base.apk -> $MODULES/com.old.app-morphe/com.old.app.apk [UID: 0-4294967295 excl 1000]" >> "$ROOT/x/rules"
+cat "$ROOT/x/rules" > "$ROOT/rules"
+check "diagnose: finds rules without an APK" 'diagnosis "apps.rules=com.old.app"'
+cli remove-old-rules
+check "diagnose: removes only these rules" 'diagnosis state.rules=ok && grep -q youtube-morphe $ROOT/rules && ! grep -q com.old.app $ROOT/rules'
+
+echo "# old" > "$REDDIT/service.sh"
+check "diagnose: finds the script of an old Morphe" 'diagnosis "apps.scripts=com.reddit.frontpage"'
+printf 'com.google.android.youtube verify install\ncom.reddit.frontpage verify install\n' > "$ROOT/code"
+check "diagnose: finds unoptimized apps" 'diagnosis "apps.code=com.google.android.youtube com.reddit.frontpage"'
+
+touch "$ROOT/slow"
+cli optimize-all | cat
+check "optimize all: shows all apps as busy" '[ "$(cli compiler | grep -c "^compiling.*=1")" = 2 ]'
+unlink "$ROOT/slow"
+check "optimize all: compiles all apps" 'wait_for "grep -c \"speed cmdline\" $ROOT/code | grep -qx 2"'
+check "storage: has the free space and the originals" 'cli storage | grep -qE "^free=[0-9]+$" && cli storage | grep -qx original.com.reddit.frontpage=4'
+
 check "cli: changes to the busybox of KernelSU" '
   mkdir -p $ROOT/data/adb/ksu/bin && printf "#!/bin/sh\necho used \$1\n" > $ROOT/data/adb/ksu/bin/busybox &&
   chmod 755 $ROOT/data/adb/ksu/bin/busybox && cli status | grep -qx "used sh"; unlink $ROOT/data/adb/ksu/bin/busybox'
@@ -167,6 +284,7 @@ check "boot: shows a module that is now disabled" '[ -e $YOUTUBE/module.prop ]'
 rm -f "$YOUTUBE/disable"
 
 cli restore-defaults
+check "reset: turns off the optional functions" 'cli status | grep -qx config.optimize=0'
 check "reset: hides all modules" '[ ! -e $REDDIT/module.prop ] && [ ! -e $YOUTUBE/module.prop ]'
 
 pid=$(cat "$DATA/state/watcher.pid")

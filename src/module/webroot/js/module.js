@@ -74,6 +74,7 @@ function parseStatus(text) {
     updated: values.get('updated') === '1',
     hide: values.get('config.hide') === '1',
     watch: values.get('config.watch') === '1',
+    optimize: values.get('config.optimize') === '1',
     watcher: values.get('watcher'),
 
     apps: values.all('app').map((id) => ({

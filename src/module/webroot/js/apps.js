@@ -6,7 +6,7 @@ import { logView } from './log.js';
 import { changeApp, changePatch, changeSetting, load, parse, run } from './module.js';
 import { copy, drawPage, loading } from './page.js';
 import { confirm, push } from './router.js';
-import { attempt, onStatus, setStatus, status } from './status.js';
+import { attempt, compilerOf, onStatus, refreshCompiler, setStatus, status } from './status.js';
 import { actionItem, chip, el, group, iconButton, itemText, snackbar, subheader, switchButton } from './ui.js';
 
 const SEARCH_FROM = 5;
@@ -20,24 +20,45 @@ const ORDERS = {
 const FILTERS = [
   ['all', 'All', () => true],
   ['patched', 'Patched', ({ patch }) => patch !== 'none'],
-  ['unpatched', 'Not patched', ({ patch }) => patch === 'none'],
-  ['listed', 'In the module list', ({ hidden }) => !hidden],
+  ['unpatched', 'Unpatched', ({ patch }) => patch === 'none'],
+  ['slow', 'Unoptimized', ({ id }) => compilerOf(id).known && !compilerOf(id).compiled],
+  ['listed', 'Visible', ({ hidden }) => !hidden],
 ];
 
 const PATCHES = {
-  nomount: 'With NoMount. Other apps cannot see a mount',
-  mount: 'With a mount, which other apps can see',
-  none: 'Android opens the original app',
+  nomount: 'NoMount, hidden from other apps',
+  mount: 'Bind mount, visible to other apps',
+  none: 'Inactive, the original app is in use',
 };
+
+const CODE = {
+  speed: 'Fully compiled',
+  'speed-profile': 'Partly compiled',
+};
+
+/** Why Android compiled the app. A new install and a patch have the same name in Android. */
+function reasonText(reason) {
+  if (reason.startsWith('install')) return 'on install';
+  if (reason.startsWith('boot') || reason === 'first-boot' || reason === 'ab-ota') return 'after a system update';
+  return { 'bg-dexopt': 'overnight', cmdline: 'on request' }[reason];
+}
+
+function compilerText({ known, filter, compiled, reason, busy }) {
+  if (busy) return 'Compiling…';
+  if (!known) return 'Unknown';
+  if (!compiled) return 'Not compiled, the app can be slow';
+  return [CODE[filter] ?? 'Compiled', reasonText(reason)].filter(Boolean).join(' ');
+}
 
 const findApp = (id) => status.apps.find((app) => app.id === id);
 const isPatched = ({ patch }) => patch !== 'none';
 
-export const patchText = ({ patch, problem }) => (problem ? `Not patched: ${problem}` : PATCHES[patch]);
+export const patchText = ({ patch, problem }) => problem || PATCHES[patch];
 export const openMorphe = () => attempt(() => run('open-morphe'));
 
-const formatSize = (bytes) => {
+export const formatSize = (bytes) => {
   const megabytes = bytes / 1024 ** 2;
+  if (megabytes >= 1000) return `${(megabytes / 1024).toFixed(1)} GB`;
   return `${megabytes < 10 ? megabytes.toFixed(1) : Math.round(megabytes)} MB`;
 };
 
@@ -58,6 +79,29 @@ function formatAge(time) {
   return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-Math.floor(seconds / length), unit);
 }
 
+/** Calls then after Android started to compile the apps. */
+export function optimizeAll(then = () => {}) {
+  const codes = status.apps.map(({ id }) => compilerOf(id));
+  const count = codes.filter(({ known, compiled, busy }) => known && !compiled && !busy).length;
+
+  if (count === 0) {
+    snackbar(codes.some(({ busy }) => busy) ? 'Already optimizing' : 'No unoptimized apps');
+    return;
+  }
+  confirm({
+    name: 'bolt',
+    title: count === 1 ? 'Optimize 1 app?' : `Optimize ${count} apps?`,
+    text: 'Can take some minutes and uses more storage. You can leave this screen.',
+    action: 'Optimize',
+    onconfirm: () =>
+      attempt(async () => {
+        await run('optimize-all');
+        await refreshCompiler();
+        await then();
+      }),
+  });
+}
+
 const formatDate = (time) => new Date(time).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
 
 /** The manager serves the icon of each app. Shows the first letter if it has no icon. */
@@ -73,15 +117,25 @@ export function appIcon({ id, name }) {
   return box;
 }
 
+// A label, not a chip: chips are buttons in Material 3. One word, so that each app stays on one line.
 const pill = (style, text) => el('span', { className: `pill ${style}` }, text);
 
+function compilerPill({ known, compiled, busy }) {
+  if (busy) return pill('', 'Optimizing');
+  if (!known) return null;
+  return compiled ? pill('good', 'Optimized') : pill('warn', 'Unoptimized');
+}
+
 function pills(app) {
-  const patch = { nomount: ['good', 'NoMount'], mount: ['', 'Mount'], none: ['bad', 'Not patched'] }[app.patch];
+  const patch = { nomount: ['good', 'NoMount'], mount: ['', 'Mounted'], none: [app.problem ? 'bad' : '', 'Unpatched'] }[
+    app.patch
+  ];
 
   return [
     pill(...patch),
-    app.blocked ? pill('', 'Off in the manager') : null,
-    app.hidden ? null : pill('', 'In the module list'),
+    compilerPill(compilerOf(app.id)),
+    app.blocked ? pill('', 'Disabled') : null,
+    app.hidden ? null : pill('', 'Visible'),
   ].filter(Boolean);
 }
 
@@ -126,12 +180,18 @@ export function drawApps() {
     });
 
     const empty =
-      status.apps.length > 0 ? 'No apps' : 'Morphe adds a module for each app that you patch with root mount.';
+      status.apps.length > 0 ? 'No matching apps' : 'Patch an app with root mount in Morphe, and it appears here.';
     list.replaceChildren(nodes.length > 0 ? group(...nodes) : el('p', { className: 'empty' }, empty));
   };
 
   drawPage(
-    { title: 'Apps', actions: [iconButton('open_in_new', 'Open Morphe', openMorphe)] },
+    {
+      title: 'Apps',
+      actions: [
+        iconButton('bolt', 'Optimize all', () => optimizeAll()),
+        iconButton('open_in_new', 'Open Morphe', openMorphe),
+      ],
+    },
     hideSwitch(),
     search,
     chips,
@@ -144,6 +204,7 @@ export function drawApps() {
     drawChips();
     drawList();
   });
+  attempt(refreshCompiler);
 }
 
 function searchBox(onsearch) {
@@ -160,21 +221,19 @@ function searchBox(onsearch) {
 }
 
 function hideSwitch() {
-  const title = el('span', { className: 'hero-title' });
   const detail = el('span', { className: 'hero-detail' });
   const node = switchButton(
     'hero',
     status.hide,
     async (value) => setStatus(await changeSetting('hide', value)),
     icon('visibility_off'),
-    el('span', { className: 'item-text' }, title, detail),
+    el('span', { className: 'item-text' }, el('span', { className: 'hero-title' }, 'Hide modules'), detail),
   );
 
   onStatus(() => {
     const hidden = status.apps.filter((app) => app.hidden).length;
 
-    title.textContent = status.hide ? 'Hiding modules' : 'Not hiding modules';
-    detail.textContent = `${hidden} of ${status.apps.length} modules hidden`;
+    detail.textContent = `${hidden} of ${status.apps.length} hidden`;
     node.setAttribute('aria-checked', status.hide);
   });
   return node;
@@ -227,7 +286,7 @@ const quickAction = (name, label, onclick) =>
 export function drawApp({ id }) {
   const app = findApp(id);
   if (!app) {
-    drawPage({ title: 'App' }, el('p', { className: 'empty' }, 'Morphe removed this module.'));
+    drawPage({ title: 'App details' }, el('p', { className: 'empty' }, 'This app has no module now.'));
     return;
   }
 
@@ -247,11 +306,11 @@ export function drawApp({ id }) {
     app.hide,
     async (value) => setStatus(await changeApp(id, value)),
     icon('visibility_off'),
-    itemText('Hide in the module list', 'The app stays patched'),
+    itemText('Hide module', 'The patch stays active'),
   );
 
   drawPage(
-    { title: 'App', actions: [iconButton('content_copy', 'Copy the package name', () => copy(id))] },
+    { title: 'App details', actions: [iconButton('content_copy', 'Copy package name', () => copy(id))] },
     el(
       'div',
       { className: 'app-header' },
@@ -264,26 +323,22 @@ export function drawApp({ id }) {
       'div',
       { className: 'quick-actions' },
       quickAction('play_arrow', 'Open', use('open')),
-      quickAction('stop_circle', 'Stop', use('stop', 'Stopped')),
-      quickAction('info', 'App info', use('info')),
+      quickAction('stop_circle', 'Stop', use('stop', 'App stopped')),
+      quickAction('info', 'Info', use('info')),
       quickAction('open_in_new', 'Morphe', openMorphe),
     ),
-    subheader('Options'),
+    subheader('Actions'),
     group(
       hideItem,
+      optimizeItem(app),
       patchItem(app),
-      actionItem(
-        'cleaning_services',
-        'Clear cache',
-        'Keeps your account and data',
-        use('clear-cache', 'Cache cleared'),
-      ),
+      actionItem('cleaning_services', 'Clear cache', 'Keeps accounts and data', use('clear-cache', 'Cache cleared')),
     ),
     subheader('Details'),
     facts,
-    subheader('Morphe log'),
+    subheader('Log'),
     log,
-    el('div', { className: 'after-log' }, group(actionItem('content_copy', 'Copy the log', null, () => copy(logText)))),
+    el('div', { className: 'after-log' }, group(actionItem('content_copy', 'Copy log', null, () => copy(logText)))),
   );
   document.body.classList.add('small-title');
 
@@ -299,12 +354,13 @@ export function drawApp({ id }) {
     marks.replaceChildren(...pills(now));
     hideItem.setAttribute('aria-checked', now.hide);
     hideItem.querySelector('.item-detail').textContent = status.hide
-      ? 'The app stays patched'
-      : 'Has no effect while hiding is off in Apps';
+      ? 'The patch stays active'
+      : 'No effect while Hide modules is off';
     drawFacts();
   });
 
   attempt(async () => {
+    await refreshCompiler();
     await load(['app', id], (text) => {
       details = text;
       drawFacts();
@@ -316,6 +372,39 @@ export function drawApp({ id }) {
   });
 }
 
+function optimizeItem({ id }) {
+  const detail = el('span', { className: 'item-detail' });
+  const progress = loading();
+  const button = el(
+    'button',
+    {
+      className: 'item',
+      onclick: () =>
+        attempt(async () => {
+          button.disabled = true;
+          await run('use', 'optimize', id);
+          await refreshCompiler();
+        }),
+    },
+    icon('bolt'),
+    el('span', { className: 'item-text' }, el('span', { className: 'item-title' }, 'Optimize'), detail, progress),
+  );
+
+  onStatus(() => {
+    const code = compilerOf(id);
+    const done = code.filter === 'speed';
+
+    button.disabled = code.busy || done;
+    progress.hidden = !code.busy;
+    detail.textContent = code.busy
+      ? 'You can leave this screen'
+      : done
+        ? 'Already fully compiled'
+        : 'Faster, but uses more storage';
+  });
+  return button;
+}
+
 function patchItem({ id, name }) {
   const mark = el('span', { className: 'item-icon' });
   const title = el('span', { className: 'item-title' });
@@ -323,11 +412,12 @@ function patchItem({ id, name }) {
 
   const change = async (patched) => {
     button.disabled = true;
-    detail.textContent = 'Working…';
+    detail.textContent = 'Please wait';
 
     try {
       setStatus(await changePatch(id, patched));
-      snackbar(patched ? `${name} is patched` : `${name} is the original app until the next boot`);
+      attempt(refreshCompiler);
+      snackbar(patched ? 'Patch active' : 'Patch paused until the next reboot');
     } catch (error) {
       snackbar(error.message);
     } finally {
@@ -341,10 +431,10 @@ function patchItem({ id, name }) {
       return;
     }
     confirm({
-      name: 'layers_clear',
-      title: 'Use the original app?',
-      text: `Closes ${name} and removes the patch until the next boot. Your data stays.`,
-      action: 'Use',
+      name: 'pause',
+      title: 'Pause patch?',
+      text: `${name} closes and stays unpatched until the next reboot. Accounts and data are kept.`,
+      action: 'Pause',
       onconfirm: () => change(false),
     });
   };
@@ -362,13 +452,13 @@ function patchItem({ id, name }) {
 
     const patched = isPatched(app);
     button.disabled = app.blocked && !patched;
-    mark.replaceChildren(icon(patched ? 'layers_clear' : 'autorenew'));
-    title.textContent = patched ? 'Use the original app' : 'Patch again';
+    mark.replaceChildren(icon(patched ? 'pause' : app.problem ? 'autorenew' : 'play_arrow'));
+    title.textContent = patched ? 'Pause patch' : app.problem ? 'Retry patch' : 'Resume patch';
     detail.textContent = patched
-      ? 'Until the next boot'
+      ? 'Use the original app until the next reboot'
       : app.blocked
-        ? 'Enable the module in the manager first'
-        : 'Closes the app';
+        ? 'Enable the module in KernelSU first'
+        : 'The app closes';
   };
 
   onStatus(draw);
@@ -376,9 +466,10 @@ function patchItem({ id, name }) {
 }
 
 function factList(app, details) {
+  const code = compilerOf(app.id);
   const installed = details.get('installed');
   const differs = installed !== '' && installed !== app.version;
-  const original = Number(details.get('original'));
+  const originalSize = Number(details.get('original'));
 
   const fact = (title, detail, problem) => {
     const node = el('div', { className: 'item' }, itemText(title, detail));
@@ -388,15 +479,15 @@ function factList(app, details) {
 
   return group(
     fact('Patch', patchText(app), app.problem),
-    fact('Patched version', app.version),
-    fact('Installed version', installed || 'Not installed', differs || !installed),
+    fact('Optimization', compilerText(code), code.known && !code.compiled && !code.busy),
+    fact(differs ? 'Patched version' : 'Version', app.version),
+    differs || !installed ? fact('Installed version', installed || 'Not installed', true) : null,
     app.patchedAt > 0 ? fact('Patched', `${formatDate(app.patchedAt)}, ${formatAge(app.patchedAt)}`) : null,
-    details.get('updated') ? fact('Last installed', details.get('updated')) : null,
-    fact(
-      'Storage of the module',
-      `${formatSize(app.size + original)}: ${formatSize(app.size)} patched, ${formatSize(original)} original`,
-    ),
-    fact('Mounts', details.get('nomount_only') === '1' ? 'Never, only NoMount' : 'Used if NoMount fails'),
-    fact('State', details.get('running') === '1' ? 'Running' : 'Not running'),
+    details.get('updated') ? fact('Installed', details.get('updated')) : null,
+    fact('Patched APK', formatSize(app.size)),
+    originalSize > 0 ? fact('Original APK', formatSize(originalSize)) : null,
+    code.size > 0 ? fact('Compiled code', formatSize(code.size)) : null,
+    fact('If NoMount fails', details.get('nomount_only') === '1' ? 'Stay unpatched' : 'Use a bind mount'),
+    fact('Process', details.get('running') === '1' ? 'Running' : 'Stopped'),
   );
 }

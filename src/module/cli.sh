@@ -11,6 +11,9 @@ fi
 . "$MODDIR/lib/modules.sh"
 . "$MODDIR/lib/watcher.sh"
 . "$MODDIR/lib/patches.sh"
+. "$MODDIR/lib/compiler.sh"
+. "$MODDIR/lib/device.sh"
+. "$MODDIR/lib/diagnostics.sh"
 
 REPO=https://github.com/8-six/morphe-hider
 LATEST=$REPO/releases/latest/download
@@ -39,6 +42,7 @@ print_status() {
   echo "version=$(sed -n 's/^version=//p' "$MODDIR/module.prop")"
   echo "config.hide=$(flag is_on hide)"
   echo "config.watch=$(flag is_on watch)"
+  echo "config.optimize=$(flag is_on optimize)"
   echo "watcher=$(watcher_status)"
   [ -e "$MODDIR/update" ] && echo "updated=1"
 
@@ -58,6 +62,18 @@ print_status() {
     [ "$patch" = none ] && echo "problem.$app=$(patch_problem "$app")"
   done
   return 0
+}
+
+# Separate from the status, because Android needs a moment for each app.
+print_compiler() {
+  for app in $(morphe_packages); do
+    read_compiler "$app"
+    echo "filter.$app=$filter"
+    echo "compiled.$app=$(flag is_compiled)"
+    echo "reason.$app=$reason"
+    echo "code.$app=$(code_size)"
+    echo "compiling.$app=$(flag is_compiling "$app")"
+  done
 }
 
 set_option() {
@@ -83,6 +99,17 @@ set_app() {
   print_status
 }
 
+original_size() {
+  stat -c %s "$(module_dir "$1")/$1"-stock*.apk 2> /dev/null | awk '{ sum += $1 } END { print sum + 0 }'
+}
+
+print_storage() {
+  echo "free=$(free_kb)"
+  for app in $(morphe_packages); do
+    echo "original.$app=$(original_size "$app")"
+  done
+}
+
 print_app() {
   require_app "$1"
   dir=$(module_dir "$1")
@@ -91,7 +118,7 @@ print_app() {
   echo "installed=$(echo "$dump" | sed -n 's/^ *versionName=//p' | head -n 1)"
   echo "updated=$(echo "$dump" | sed -n 's/^ *lastUpdateTime=//p' | head -n 1)"
   echo "running=$(pidof "$1" > /dev/null && echo 1 || echo 0)"
-  echo "original=$(stat -c %s "$dir/$1"-stock*.apk 2> /dev/null | awk '{ sum += $1 } END { print sum + 0 }')"
+  echo "original=$(original_size "$1")"
   echo "nomount_only=$([ "$(cat "$dir/nomount-only" 2> /dev/null)" = 1 ] && echo 1 || echo 0)"
 }
 
@@ -113,15 +140,20 @@ use_app() {
     stop) am force-stop "$2" ;;
     info) am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$2" > /dev/null ;;
     clear-cache) pm clear --cache-only "$2" > /dev/null || die "could not clear the cache" ;;
+    optimize) start_compiler "$2" ;;
     patch)
       is_blocked "$2" && die "the module is off in the manager"
       patch_app "$2" || die "not patched: $(patch_problem "$2")"
       log_i "$2: patched again"
+      start_compiler "$2"
       print_status
       ;;
     unpatch)
       unpatch_app "$2" || die "the app is still patched"
       log_i "$2: original app until the next boot"
+      # The next boot patches the app again, and the new code is for the original.
+      compile_after_boot "$2"
+      start_compiler "$2"
       print_status
       ;;
     *) die "unknown action: $1" ;;
@@ -144,17 +176,16 @@ print_log() {
   return 0
 }
 
-print_device() {
-  . "$MODDIR/lib/device.sh"
-  device_info
-}
-
 print_report() {
   echo "Morphe Hider"
   echo
   print_status
   echo
-  print_device
+  print_compiler
+  echo
+  device_info
+  echo
+  diagnose
 
   for log_file in "$LOG_FILE" "$LOG_FILE.old"; do
     [ -s "$log_file" ] || continue
@@ -177,7 +208,7 @@ clear_logs() {
 
 restore_defaults() {
   for option in $OPTIONS; do
-    config_set "$option" 1
+    config_set "$option" "$(default_of "$option")"
   done
   for app in $(morphe_packages); do
     rm -f "${SHOW_DIR:?}/${app:?}"
@@ -264,12 +295,17 @@ open_page() {
 
 case "$1" in
   status) print_status ;;
-  device) print_device ;;
+  device) device_info ;;
   set) set_option "$2" "$3" ;;
   set-app) set_app "$2" "$3" ;;
+  compiler) print_compiler ;;
   app) print_app "$2" ;;
   app-log) print_app_log "$2" ;;
   use) use_app "$2" "$3" ;;
+  optimize-all) compile_all ;;
+  storage) print_storage ;;
+  diagnose) diagnose ;;
+  remove-old-rules) remove_old_rules || die "could not remove the rules" ;;
   log) print_log "$2" ;;
   colors) print_colors ;;
   report) print_report ;;

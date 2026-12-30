@@ -17,7 +17,7 @@ RESTORE_SCRIPT=/data/adb/service.d/morphe_hider.sh
 BUSYBOX=/data/adb/ksu/bin/busybox
 [ -x "$BUSYBOX" ] && BUSYBOX_SH="$BUSYBOX sh" || BUSYBOX_SH="sh"
 
-OPTIONS="hide watch"
+OPTIONS="hide watch optimize"
 MAX_LOG_LINES=200
 
 mkdir -p "$CONFIG_DIR" "$SHOW_DIR" "$STATE_DIR" "$LOG_DIR"
@@ -31,9 +31,13 @@ log() {
 log_i() { log I "$@"; }
 log_e() { log E "$@"; }
 
-# One file per key. All options are on by default.
+default_of() {
+  [ "$1" = optimize ] && echo 0 || echo 1
+}
+
+# One file per key
 is_on() {
-  [ "$(cat "$CONFIG_DIR/$1" 2> /dev/null || echo 1)" = 1 ]
+  [ "$(cat "$CONFIG_DIR/$1" 2> /dev/null || default_of "$1")" = 1 ]
 }
 
 config_set() {

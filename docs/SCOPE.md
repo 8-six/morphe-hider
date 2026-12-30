@@ -41,6 +41,43 @@ Without `module.prop`, a module still runs but is not in the list. Morphe Hider 
 
 Morphe closed the request for an option like this one as not planned: [issue 1734](https://github.com/MorpheApp/morphe-manager/issues/1734).
 
+## Optimization
+
+Android keeps the compiled code of an app apart from its APK. The code has a checksum of the APK, so it is not valid for a different one. ART then reports `run-from-apk-fallback`.
+
+| Event | Compiled by |
+|:---|:---|
+| Patch or mount in Morphe 2.13.0 | Morphe, with `pm compile --reset` |
+| Boot | Not by Morphe. The code of the last boot stays valid. The test phone also compiles in the background |
+| Boot after a system update | Android can compile the original app, before the patch |
+| Night, idle and charging | Android, one time a day |
+| `Pause patch` and `Resume patch` | Morphe Hider |
+
+| Decision | Reason |
+|:---|:---|
+| Read the state with `pm art dump <package>` | It shows one app. `dumpsys package` shows much more and is slower |
+| Compile with `-m speed` | It needs no profile. The ROM of the test phone also uses it at night |
+| Do not use `--reset` | It deletes the profile of the app |
+| Do not use `-f` | Without it, Android skips an app that already has this code |
+| Compile again after a boot that follows `Pause patch` | The code is then for the original, and the boot patches the app |
+| Wait 2 minutes after the boot | Morphe patches the apps after the boot, and other apps start at the same time |
+
+Results on the phone, with apps from Morphe and NoMount:
+
+- The compiler sees the APK that NoMount redirects, and the running apps use this code.
+- The system has no JIT, so an app without compiled code stays slow.
+- An app with an APK of 25 MB needs 16 to 18 seconds, and uses 143 MB for its code.
+- After one boot, 1 of 9 apps had no compiled code. The system compiled it before Morphe patched it, found a different checksum 6 minutes later and deleted the code. `Auto-optimize` corrects this.
+
+## Diagnostics
+
+| Decision | Reason |
+|:---|:---|
+| Look for the mount in the running app | It shows the result of `Unmount modules`. The KernelSU settings only show the intention |
+| Do not check the mount of a closed app | The app has its own mounts only while it runs |
+| Find other modules by folder name and package variable | ReVanced uses `<package>-` as the folder name. A module that only mentions the package is not a conflict |
+| Delete only the rules of Morphe modules without an APK | Other rules can belong to other modules |
+
 ## Tests
 
 | Test | PC | Phone |
@@ -49,6 +86,9 @@ Morphe closed the request for an option like this one as not planned: [issue 173
 | Hide, show and Action button | Yes | Yes, with a test module |
 | Hide again after a new `module.prop` | Yes | Yes, with a test module |
 | Disable, safe mode and uninstall | Yes | No |
-| Patch again, and use the original app | Yes | Yes, with a test module |
+| Pause and resume a patch | Yes | Yes, with an app from Morphe |
+| Optimize an app | Yes | Yes |
+| Auto-optimize | Yes | Yes. At a real boot, all apps already had code |
+| Diagnostics and storage | Yes | Only the commands |
 | Settings screen | Yes | No |
-| An app from Morphe | No | No |
+| Hide 9 apps from Morphe, also after a boot | No | Yes |

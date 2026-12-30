@@ -6,16 +6,19 @@ KernelSU module that hides the modules that [Morphe](https://github.com/MorpheAp
 |:---:|:---:|:---:|:---:|
 | Motorola Edge 70 Fusion | RestlessOS 17.0.0 | BakaSU 4.2.0-rc3 | 2.13.0 |
 
-The mechanism was tested on this phone with a test module, not yet with an app from Morphe. [docs/SCOPE.md](docs/SCOPE.md) tells how it works and what was tested.
+The module was tested on this phone with 9 apps from Morphe and NoMount. [docs/SCOPE.md](docs/SCOPE.md) tells how it works and what was tested.
 
 ## Functions
 
 | Function | Effect |
 |:---|:---|
 | Hide | Takes the modules from Morphe out of the list, at once and after each boot |
-| Hide again after a patch | Morphe shows the module again when it patches an app. This option hides it after about 1 second |
+| Auto-hide | Morphe shows the module again when it patches an app. This option hides it after about 1 second |
 | Keep one app in the list | Each app has its own switch |
 | Patch status | Tells if Android opens the patched app, and the reason if it does not |
+| Optimization | Tells if Android has compiled the code of each app, and compiles it on request or after a boot |
+| Diagnostics | Finds what can stop a patch: a different version, missing files, module conflicts, old NoMount rules and more |
+| Storage | Shows the space that each app uses for its patch, original APK and compiled code |
 | App list | Shows the icon, version, size and age of each patch, with a search, filters and an order |
 | Actions | Opens or stops an app, clears its cache, patches it again, or uses the original app until the next boot |
 
@@ -35,7 +38,7 @@ Open the module in the manager to see the settings screen. The Action button sho
 
 | Action | Result |
 |:---|:---|
-| Turn off `Hiding modules` or press the Action button | The modules return at once |
+| Turn off `Hide modules` or press the Action button | The modules return at once |
 | Disable this module in the manager | The modules return after a reboot |
 | Remove this module | The modules return after a reboot |
 | Start in safe mode of KernelSU | It disables all modules. They return after the next normal boot |
@@ -44,7 +47,7 @@ A module that is disabled in the manager always stays in the list, so that you c
 
 ## Configure
 
-Use the settings screen, or a root shell. All options are on by default and apply at once.
+Use the settings screen, or a root shell. `hide` and `watch` are on by default, and apply at once. `optimize` is off by default, and applies after a boot.
 
 ```bash
 su -c 'sh /data/adb/modules/morphe_hider/cli.sh set watch 0'
@@ -56,6 +59,8 @@ su -c 'sh /data/adb/modules/morphe_hider/cli.sh set-app com.google.android.youtu
 | `set hide <0\|1>` | Shows or hides the modules |
 | `set watch <0\|1>` | Hides a module again after a patch |
 | `set-app <package> <0\|1>` | Shows or hides the module of one app |
+| `set optimize <0\|1>` | Compiles the patched apps without compiled code after each boot |
+| `use optimize <package>` | Compiles all the code of one app |
 | `use patch <package>` | Runs the boot script of Morphe again |
 | `use unpatch <package>` | Uses the original app until the next boot |
 
@@ -65,6 +70,7 @@ The options, the state and the logs are in `/data/adb/morphe_hider`. An update k
 
 - Only KernelSU and its forks. Magisk and APatch were not tested, and the installer refuses them.
 - Morphe writes the status of an app in the module description. It cannot do this while the module is hidden, so the settings screen reads the status itself.
+- Compiled code uses storage, frequently more than the app.
 - To disable or remove one Morphe module in the manager, show it first. Morphe can still remove it while it is hidden.
 
 ## Build

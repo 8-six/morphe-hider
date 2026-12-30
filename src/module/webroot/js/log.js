@@ -71,7 +71,7 @@ export function logView(text, { showSource = false, problemsOnly = false } = {})
   }
 
   if (entries.length === 0) {
-    view.append(el('p', { className: 'empty' }, problemsOnly ? 'No problems' : 'Empty'));
+    view.append(el('p', { className: 'empty' }, problemsOnly ? 'No issues' : 'No entries'));
   }
 
   return view;

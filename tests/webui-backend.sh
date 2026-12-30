@@ -46,7 +46,7 @@ fake_command cmd "case \"\$*\" in
   *) echo app.morphe.manager/.Main ;;
 esac"
 
-# Package, name, version, size in MB and age in days
+# Package, name, version, size in MB, age in days, compiler filter and reason
 example_app() {
   local dir=$MODULES/$1-morphe
   add_app "$1" "$2" "$3"
@@ -54,15 +54,18 @@ example_app() {
   truncate -s "$(($4 - 6))M" "$dir/$1-stock.apk"
   touch -d "$5 days ago" "$dir/$1.apk"
   fake_morphe_script "$1"
+  echo "$1 $6 $7" >> "$ROOT/code"
+  mkdir -p "$ROOT/code.d/$1"
+  truncate -s "$(($4 * 2))M" "$ROOT/code.d/$1/base.odex"
   echo 1 > "$dir/nomount-only"
 }
 
 fake_nomount
-example_app com.google.android.youtube YouTube 20.51.39 142 2
-example_app com.google.android.apps.youtube.music "YouTube Music" 8.50.51 71 9
-example_app com.reddit.frontpage Reddit 2026.50.0 98 0
-example_app com.spotify.music Spotify 9.0.8 87 40
-example_app com.twitter.android X 11.60.0 120 16
+example_app com.google.android.youtube YouTube 20.51.39 142 2 speed install-dm
+example_app com.google.android.apps.youtube.music "YouTube Music" 8.50.51 71 9 speed bg-dexopt
+example_app com.reddit.frontpage Reddit 2026.50.0 98 0 speed-profile install
+example_app com.spotify.music Spotify 9.0.8 87 40 verify install
+example_app com.twitter.android X 11.60.0 120 16 run-from-apk-fallback bg-dexopt
 
 echo "Not mounting: v9.1.2 is installed but the patch is for v9.0.8. Open Morphe to restore it" \
   > "$MODULES/com.spotify.music-morphe/log.txt"
@@ -72,6 +75,13 @@ for app in com.google.android.youtube com.google.android.apps.youtube.music com.
 done
 echo "9 1 254:8 /adb/modules/com.twitter.android-morphe/com.twitter.android.apk /data/app/x/base.apk rw" \
   > "$ROOT/proc/1/mountinfo"
+
+# Problems for the Diagnostics screen
+echo "/data/app/old/base.apk -> /data/adb/modules/com.old.app-morphe/com.old.app.apk [UID: 0-4294967295 excl 1000]" >> "$ROOT/rules"
+sed -i "s#-> /data/adb#-> $ROOT/data/adb#" "$ROOT/rules"
+mkdir -p "$MODULES/youtube-rv"
+printf 'id=youtube-rv\nname=YouTube RV\n' > "$MODULES/youtube-rv/module.prop"
+echo PKG_NAME=com.google.android.youtube > "$MODULES/youtube-rv/config"
 
 fake_command dumpsys "case \"\$2\" in
   app.morphe.manager) version=2.13.0 ;;

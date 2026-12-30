@@ -26,7 +26,22 @@ fake_android_create() {
   fake_command getprop "cat \"$ROOT/props/\$1\" 2> /dev/null || echo"
   fake_command dumpsys "echo '    versionName=2.13.0'"
   fake_command am "echo \"am \$*\" >> $CALLS"
-  fake_command pm "echo \"pm \$*\" >> $CALLS"
+  # Like ART: one line per app in the file "code", with the package, filter and reason.
+  touch "$ROOT/code"
+  fake_command pm "echo \"pm \$*\" >> $CALLS
+case \"\$1 \$2\" in
+  'art dump')
+    grep \"^\$3 \" $ROOT/code | while read -r _ filter reason; do
+      echo \"      arm64: [status=\$filter] [reason=\$reason] [primary-abi]\"
+      echo \"        [location is $ROOT/code.d/\$3/base.odex]\"
+    done
+    ;;
+  'compile -m')
+    until [ ! -e $ROOT/slow ]; do sleep 0.1; done
+    sed -i \"s/^\$5 .*/\$5 speed cmdline/\" $ROOT/code
+    echo Success
+    ;;
+esac"
   fake_command nsenter "while [ \"\$1\" != -- ]; do shift; done; shift; exec \"\$@\""
   fake_command umount "grep -vF \" \$2 \" $ROOT/proc/1/mountinfo > $ROOT/mounts.new; cat $ROOT/mounts.new > $ROOT/proc/1/mountinfo"
   fake_command cmd "echo app.morphe.manager/.Main"
